@@ -1,0 +1,10 @@
+# syntax=docker/dockerfile:1
+# Adds the Amazon RDS CA bundle on top of the base auth-service image so the pg driver can
+# verify the RDS server certificate (PG_SSL=true). Node trusts it via NODE_EXTRA_CA_CERTS.
+#
+#   docker build --platform linux/amd64 -t auth-service:base .
+#   docker build --platform linux/amd64 -f deploy/aws/Dockerfile.rds --build-arg BASE_IMAGE=auth-service:base -t <ecr-image>:<tag> .
+ARG BASE_IMAGE=auth-service:base
+FROM ${BASE_IMAGE}
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/certs/rds-global-bundle.pem
+ENV NODE_EXTRA_CA_CERTS=/app/certs/rds-global-bundle.pem

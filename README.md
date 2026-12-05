@@ -18,6 +18,9 @@ Full design, security analysis and runbooks: [docs/MULTI_TENANCY.md](docs/MULTI_
 with a per-tenant sync interval (stored in the database, set by an admin API); rule backup/sync for the app.
 Details: [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md).
 
+**Deployment guides:** [local](docs/deployment/LOCAL.md) · [AWS](docs/deployment/AWS.md) ·
+[Google Cloud](docs/deployment/GCP.md) ([overview](docs/deployment/README.md)).
+
 ## Quick start
 
 ```bash
@@ -155,5 +158,7 @@ scripts/                           tenant:key (onboarding), tenant:migrate (lega
 docs/MULTI_TENANCY.md              multi-tenancy design & implementation plan
 docs/DATABASE_DRIVERS.md           MongoDB vs PostgreSQL setup, schema, parity, operations
 docs/SUBSCRIPTIONS.md              plans, purchase verification, sync interval, rule sync, Play Console setup
+docs/deployment/                   step-by-step deployment: LOCAL.md, AWS.md, GCP.md
+deploy/aws, deploy/gcp             deployment helpers (task-definition renderer, Secret Manager uploader, env templates)
 tests/                             supertest suites run on both drivers + storage contract tests
 ```

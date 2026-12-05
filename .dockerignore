@@ -1,6 +1,17 @@
+# Keep the build context small and free of secrets.
 node_modules
 dist
-.env
-tests
 coverage
+tests
+docs
+scripts
 *.log
+.git
+.env
+.env.*
+!.env.example
+tenants.json
+secrets/
+*.pem
+*-service-account*.json
+.pgdata/

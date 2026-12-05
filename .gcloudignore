@@ -1,0 +1,16 @@
+# Files NOT uploaded by `gcloud builds submit` (same intent as .dockerignore).
+.gcloudignore
+.git
+node_modules
+dist
+coverage
+tests
+docs
+*.log
+.env
+.env.*
+tenants.json
+secrets/
+*.pem
+*-service-account*.json
+.pgdata/
