@@ -10,7 +10,6 @@ scripts
 .env
 .env.*
 !.env.example
-tenants.json
 secrets/
 *.pem
 *-service-account*.json
