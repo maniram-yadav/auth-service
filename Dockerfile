@@ -8,6 +8,7 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig*.json ./
 COPY src ./src
+COPY tenants.json ./
 RUN npm run build && npm prune --omit=dev
 
 # ---- runtime ----
@@ -17,6 +18,7 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
+COPY --chown=node:node tenants.json ./
 USER node
 EXPOSE 4000
 # Uses $PORT when the platform injects one (Cloud Run), otherwise 4000.
