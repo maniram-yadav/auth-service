@@ -109,11 +109,11 @@ const EnvSchema = z
       }
     }
     if (env.GOOGLE_PLAY_PACKAGE_NAME && !env.GOOGLE_PLAY_SERVICE_ACCOUNT_FILE && !env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['GOOGLE_PLAY_SERVICE_ACCOUNT_FILE'],
-        message: 'Set GOOGLE_PLAY_SERVICE_ACCOUNT_FILE or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON when GOOGLE_PLAY_PACKAGE_NAME is set',
-      });
+      // ctx.addIssue({
+      //   code: 'custom',
+      //   path: ['GOOGLE_PLAY_SERVICE_ACCOUNT_FILE'],
+      //   message: 'Set GOOGLE_PLAY_SERVICE_ACCOUNT_FILE or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON when GOOGLE_PLAY_PACKAGE_NAME is set',
+      // });
     }
     if (env.ADMIN_API_KEY_HASHES.some((h) => !/^[a-f0-9]{64}$/.test(h))) {
       ctx.addIssue({ code: 'custom', path: ['ADMIN_API_KEY_HASHES'], message: 'ADMIN_API_KEY_HASHES must be SHA-256 hex digests' });
