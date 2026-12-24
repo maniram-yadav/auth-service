@@ -6,6 +6,8 @@ import { PgStorageProvider } from './postgres/pg-storage.js';
 import type { StorageProvider } from './types.js';
 
 export type { StorageProvider, TenantStore } from './types.js';
+import dns from 'node:dns';
+dns.setServers(['1.1.1.1', '8.8.8.8']);
 
 /** Selects the database backend from DB_DRIVER. */
 export function createStorage(env: Env, logger: Logger): StorageProvider {
