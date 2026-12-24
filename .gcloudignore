@@ -9,7 +9,6 @@ docs
 *.log
 .env
 .env.*
-tenants.json
 secrets/
 *.pem
 *-service-account*.json

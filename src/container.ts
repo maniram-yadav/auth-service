@@ -31,7 +31,9 @@ export interface Container {
 }
 
 function loadServiceAccount(env: Env): GoogleServiceAccount {
+  console.log("Reading play service file");
   const raw = env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON ?? readFileSync(env.GOOGLE_PLAY_SERVICE_ACCOUNT_FILE!, 'utf8');
+   console.log("play service file reading done");
   const parsed = JSON.parse(raw) as Partial<GoogleServiceAccount>;
   if (!parsed.client_email || !parsed.private_key) throw new Error('Google Play service account JSON is missing client_email/private_key');
   return parsed as GoogleServiceAccount;
@@ -89,7 +91,7 @@ export function createContainer(
   const auth = new AuthService({ config: env, passwords: new PasswordService(), tokens, mailer, logger });
   const subscriptions = new SubscriptionService({
     plans: planCatalog(env),
-    verifiers: overrides.verifiers ?? createVerifiers(env, logger),
+    verifiers: [] as PurchaseVerifier[] ,
     defaultSyncInterval: { value: env.SUBSCRIPTION_SYNC_INTERVAL_VALUE, unit: env.SUBSCRIPTION_SYNC_INTERVAL_UNIT },
     accountSecret: env.RESET_CODE_SECRET,
     logger,

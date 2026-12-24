@@ -18,7 +18,8 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
-COPY --chown=node:node tenants.json ./
+COPY --from=build --chown=node:node /app/tenants.json ./tenants.json
+COPY --from=build --chown=node:node /app/tenants.json ./dist/tenants.json
 USER node
 EXPOSE 4000
 # Uses $PORT when the platform injects one (Cloud Run), otherwise 4000.

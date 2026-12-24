@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync,existsSync ,readdirSync } from 'node:fs';
 import { z } from 'zod';
-
+import { resolve } from 'node:path';
 /**
  * Tenant id doubles as the collection / database name prefix, so it is restricted to a
  * safe character set: lower-case letter first, then lower-case letters, digits or "_".
@@ -53,10 +53,32 @@ export function loadTenantConfigs(source: { TENANTS_JSON?: string | undefined; T
   let origin: string;
   if (source.TENANTS_JSON) {
     raw = source.TENANTS_JSON;
+    console.log("Tenant Json ", source.TENANTS_JSON);
     origin = 'TENANTS_JSON';
   } else if (source.TENANTS_FILE) {
-    raw = readFileSync(source.TENANTS_FILE, 'utf8');
+
+    // 1 read current working directory
+    console.log('Current Working Directory:', process.cwd());
+    const entries = readdirSync(process.cwd(), { withFileTypes: true });
+    console.log(
+      'Files & Folders in CWD:',
+      entries.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+    );
+
+    // 2. Resolve relative to the current working directory (usually /usr/src/app)
+    const resolvedPath = resolve(process.cwd(), source.TENANTS_FILE);
+    console.log('Current wd:', process.cwd());
+    console.log('Tenant Json:', resolvedPath);
+    console.log("Tenant Json ", source.TENANTS_FILE);
+    console.log(typeof resolvedPath);
+    // 3. Optional safety check for clearer error messages
+    if (!existsSync(resolvedPath)) {
+      throw new Error(`Tenants file not found at: ${resolvedPath}`);
+    }
+    raw = readFileSync(resolvedPath, 'utf8');
+    console.log("file loaded");  
     origin = source.TENANTS_FILE;
+
   } else {
     throw new Error('No tenants configured: set TENANTS_FILE (path to tenants.json) or TENANTS_JSON');
   }
