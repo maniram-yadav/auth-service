@@ -1,0 +1,18 @@
+{
+  "tenants": [
+    {
+      "id": "callblocker_android",
+      "name": "Call Blocker Android app",
+      "apiKeyHashes": ["a6a833c0fd7a638cb191faed5088396cb447e46af075137748f98ed3fa2d4c1c"],
+      "allowedOrigins": [],
+      "mail": { "appName": "Call Blocker" }
+    },
+    {
+      "id": "marketing_web",
+      "name": "Marketing website",
+      "apiKeyHashes": ["55fa24b811a10e0efc539a0c9a8e5f65f3b78c848d28d9c7b14ebd6d984bb704"],
+      "allowedOrigins": ["https://www.example.com", "https://example.com"],
+      "mail": { "appName": "Example", "from": "Example <no-reply@example.com>" }
+    }
+  ]
+}

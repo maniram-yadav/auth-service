@@ -7,7 +7,6 @@ coverage/
 .env.*
 !.env.example
 *.log
-tenants.json
 secrets/
 *.pem
 *-service-account*.json
