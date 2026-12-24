@@ -85,6 +85,10 @@ export RUN_SA=auth-service-run@$PROJECT_ID.iam.gserviceaccount.com
 
 gcloud projects add-iam-policy-binding $PROJECT_ID \
   --member=serviceAccount:$RUN_SA --role=roles/cloudsql.client
+
+gcloud projects add-iam-policy-binding $PROJECT_ID \
+  --member=serviceAccount:$RUN_SA  --role="roles/secretmanager.secretAccessor"
+  
 ```
 
 Secret access is granted per secret in the next step. The service gets no other permissions.
@@ -154,15 +158,13 @@ Edit `deploy/gcp/env.prod.yaml`, which holds **non-secret** settings only. Set `
 `PORT` (Cloud Run sets it).
 
 ```bash
-gcloud run deploy auth-service \
-  --image=$IMAGE:$TAG \
-  --service-account=$RUN_SA \
-  --add-cloudsql-instances=$INSTANCE_CONNECTION \
-  --env-vars-file=deploy/gcp/env.prod.yaml \
-  --set-secrets="$(cat deploy/gcp/secrets.flag)" \
-  --port=4000 --cpu=1 --memory=512Mi \
-  --min-instances=1 --max-instances=10 --concurrency=80 --timeout=30s \
-  --allow-unauthenticated
+
+   gcloud run deploy auth-service --port=8080   --image=$IMAGE:$TAG   --service-account=$RUN_SA  \ --env-vars-file=deploy/gcp/env.prod.yaml \
+ --set-secrets="JWT_ACCESS_SECRET=JWT_ACCESS_SECRET:latest,RESET_CODE_SECRET=RESET_CODE_SECRET:latest,MONGODB_URI=MONGODB_URI:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,GOOGLE_REFRESH_TOKEN=GOOGLE_REFRESH_TOKEN:latest,TENANTS_FILE=TENANTS_FILE:latest" \
+ --cpu=1 --memory=512Mi  \
+ --min-instances=1 --max-instances=10 \
+ --concurrency=80 \
+ --allow-unauthenticated
 ```
 
 | Flag | Why |
