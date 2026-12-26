@@ -8,7 +8,7 @@ import { createLogger } from '../src/lib/logger.js';
 import { MemoryMailer } from '../src/modules/mail/dev.mailers.js';
 import type { PurchaseVerifier } from '../src/modules/subscriptions/verifiers/verifier.js';
 import type { TestDriver } from './drivers.js';
-import { TEST_KEYS } from './setup-env.js';
+import { TEST_KEYS, TEST_TENANTS } from './setup-env.js';
 
 /** A supertest client that sends a tenant's API key with every request. */
 export function tenantClient(app: Express, apiKey: string | null) {
@@ -31,7 +31,7 @@ export function buildApp(
   const logger = createLogger(env);
   const mailer = new MemoryMailer();
   const storage = db.storage(env.TENANT_ISOLATION, env.TENANT_DB_PREFIX);
-  const container = createContainer(env, logger, { mailer, storage, ...extra });
+  const container = createContainer(env, logger, { mailer, storage, tenantConfigs: TEST_TENANTS, ...extra });
   const app = createApp(container);
   return {
     app,

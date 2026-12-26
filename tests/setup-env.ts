@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { parseTenantConfigs } from '../src/tenancy/tenant.js';
+
 export const TEST_KEYS = {
   mobile: 'test-key-mobile-app-0123456789abcdef',
   web: 'test-key-web-portal-0123456789abcdef',
@@ -18,7 +20,10 @@ Object.assign(process.env, {
   MAIL_TRANSPORT: 'memory',
   RATE_LIMIT_ENABLED: 'false',
   RESET_CODE_RESEND_COOLDOWN_SECONDS: '0',
-  TENANTS_JSON: JSON.stringify({
+});
+
+export const TEST_TENANTS = parseTenantConfigs(
+  {
     tenants: [
       { id: 'mobile_app', name: 'Call Blocker Android', apiKeyHashes: [hash(TEST_KEYS.mobile)], mail: { appName: 'Call Blocker' } },
       {
@@ -30,5 +35,6 @@ Object.assign(process.env, {
       },
       { id: 'retired_app', name: 'Retired', apiKeyHashes: [hash(TEST_KEYS.disabled)], enabled: false },
     ],
-  }),
-});
+  },
+  'test tenants',
+);

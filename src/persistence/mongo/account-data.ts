@@ -29,7 +29,7 @@ export const subscriptionSchema = new Schema<SubscriptionDoc>(
   {
     userId: { type: Schema.Types.ObjectId, required: true },
     planId: { type: String, required: true, enum: ['six_months', 'one_year', 'lifetime'] },
-    provider: { type: String, required: true, enum: ['google_play', 'sandbox'] },
+    provider: { type: String, required: true, maxlength: 20 },
     productId: { type: String, required: true, maxlength: 200 },
     purchaseToken: { type: String, required: true, maxlength: 4096 },
     expiresAt: { type: Date, default: null },

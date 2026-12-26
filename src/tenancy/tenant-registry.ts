@@ -1,6 +1,6 @@
 import { sha256 } from '../lib/crypto.js';
 import type { StorageProvider, TenantStore } from '../persistence/types.js';
-import type { TenantConfig } from './tenant.js';
+import { parseTenantConfigs, type TenantConfig } from './tenant.js';
 
 /** Everything a request needs to know about the tenant it belongs to. */
 export interface TenantContext {
@@ -15,10 +15,26 @@ export class TenantRegistry {
   private readonly byId = new Map<string, TenantConfig>();
   private readonly byKeyHash = new Map<string, TenantConfig>();
 
+  /** Starts with [tenants] (tests); the service starts empty and calls load(). */
   constructor(
-    tenants: readonly TenantConfig[],
     private readonly storage: StorageProvider,
+    tenants: readonly TenantConfig[] = [],
   ) {
+    this.index(tenants);
+  }
+
+  /** Reads and validates every tenant from the database. Throws if there are none or any is invalid. */
+  async load(): Promise<void> {
+    const stored = await this.storage.tenantConfigs.list();
+    if (stored.length === 0) {
+      throw new Error('No tenants in the database. Add them with: npm run tenant:import -- <tenants.json>');
+    }
+    this.index(parseTenantConfigs({ tenants: stored }, 'the database'));
+  }
+
+  private index(tenants: readonly TenantConfig[]) {
+    this.byId.clear();
+    this.byKeyHash.clear();
     for (const tenant of tenants) {
       this.byId.set(tenant.id, tenant);
       tenant.apiKeyHashes.forEach((hash) => this.byKeyHash.set(hash, tenant));

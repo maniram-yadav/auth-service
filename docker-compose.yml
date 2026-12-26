@@ -1,8 +1,11 @@
 # Local stack. Pick the database with DB_DRIVER in .env and the matching profile:
 #
-#   cp .env.example .env && cp tenants.example.json tenants.json
+#   cp .env.example .env
 #   DB_DRIVER=mongodb   ->  docker compose --profile mongodb up --build
 #   DB_DRIVER=postgres  ->  docker compose --profile postgres up --build
+#
+# First run: the service restarts until the database has a tenant. Import yours from another terminal:
+#   docker compose --profile <mongodb|postgres> run --rm -T auth-service node dist/cli/import-tenants.js - < tenants.json
 services:
   mongo:
     image: mongo:8
@@ -39,9 +42,6 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       MONGODB_URI: mongodb://mongo:27017/auth_service
       DATABASE_URL: postgres://auth_service:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/auth_service
-      TENANTS_FILE: /app/config/tenants.json
-    volumes:
-      - ./tenants.json:/app/config/tenants.json:ro
     ports:
       - "4000:4000"
     depends_on:

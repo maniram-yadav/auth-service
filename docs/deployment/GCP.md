@@ -105,6 +105,8 @@ cp tenants.example.json tenants.prod.json      # edit: real ids, the printed has
 npm run admin:key                              # keep the key; use the hash below
 ```
 
+The tenants go into the database, not into Secret Manager. You import this file in §6.
+
 ### 4.2 Build the bundle and upload
 
 ```bash
@@ -112,8 +114,7 @@ mkdir -p secrets
 cp /path/to/play-service-account.json secrets/play-service-account.json
 
 GOOGLE_CLIENT_SECRET='...' GOOGLE_REFRESH_TOKEN='...' ADMIN_API_KEY_HASHES='<hash from 4.1>' \
-npm run secrets:prepare -- --tenants tenants.prod.json \
-  --play-service-account secrets/play-service-account.json --out secrets/auth-service-prod.json
+npm run secrets:prepare -- --play-service-account secrets/play-service-account.json --out secrets/auth-service-prod.json
 
 node deploy/gcp/create-secrets.mjs --file secrets/auth-service-prod.json --service-account $RUN_SA
 ```
@@ -157,10 +158,31 @@ Edit `deploy/gcp/env.prod.yaml`, which holds **non-secret** settings only. Set `
 `GOOGLE_PLAY_PACKAGE_NAME` and `CORS_ORIGINS`. Keep `PG_SSL: "false"` and `TRUST_PROXY: "1"`, and **don't** add
 `PORT` (Cloud Run sets it).
 
+### Import the tenants
+
+The service refuses to start without a tenant, so do this **before the first deploy**. With Cloud SQL, use the
+[Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/connect-auth-proxy) from your workstation:
+
+```bash
+cloud-sql-proxy --port 5433 $INSTANCE_CONNECTION &
+DB_DRIVER=postgres PG_SSL=false DATABASE_URL="postgres://auth_service:${DB_PASSWORD}@127.0.0.1:5433/auth_service" \
+  npm run tenant:import -- tenants.prod.json
+```
+
+With MongoDB Atlas, from a machine Atlas allows:
+
+```bash
+DB_DRIVER=mongodb MONGODB_URI='<production URI>' npm run tenant:import -- tenants.prod.json
+```
+
+These variables override `.env`; the other settings still come from it.
+
+### Deploy
+
 ```bash
 
    gcloud run deploy auth-service --port=8080   --image=$IMAGE:$TAG   --service-account=$RUN_SA  \ --env-vars-file=deploy/gcp/env.prod.yaml \
- --set-secrets="JWT_ACCESS_SECRET=JWT_ACCESS_SECRET:latest,RESET_CODE_SECRET=RESET_CODE_SECRET:latest,MONGODB_URI=MONGODB_URI:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,GOOGLE_REFRESH_TOKEN=GOOGLE_REFRESH_TOKEN:latest,TENANTS_FILE=TENANTS_FILE:latest" \
+ --set-secrets="JWT_ACCESS_SECRET=JWT_ACCESS_SECRET:latest,RESET_CODE_SECRET=RESET_CODE_SECRET:latest,MONGODB_URI=MONGODB_URI:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,GOOGLE_REFRESH_TOKEN=GOOGLE_REFRESH_TOKEN:latest" \
  --cpu=1 --memory=512Mi  \
  --min-instances=1 --max-instances=10 \
  --concurrency=80 \
@@ -252,7 +274,8 @@ gcloud run deploy auth-service --image=$IMAGE:$TAG     # keeps all other setting
 | Change | Action |
 |--------|--------|
 | Code | Steps above |
-| Secret value (e.g. new tenant) | `npm run secrets:prepare …` → `node deploy/gcp/create-secrets.mjs …` → `gcloud run services update auth-service --update-labels=secrets-rev=$(date +%s)` (new revision reads `:latest`) |
+| New or changed tenant | Edit `tenants.prod.json`, import it (§6), then `gcloud run services update auth-service --update-labels=tenants-rev=$(date +%s)` (new revision reloads the tenants) |
+| Secret value | `npm run secrets:prepare …` → `node deploy/gcp/create-secrets.mjs …` → `gcloud run services update auth-service --update-labels=secrets-rev=$(date +%s)` (new revision reads `:latest`) |
 | New secret **key** | Same, then redeploy with `--set-secrets="$(cat deploy/gcp/secrets.flag)"` |
 | Plain env var | Edit `env.prod.yaml` → `gcloud run services update auth-service --env-vars-file=deploy/gcp/env.prod.yaml` |
 | Rollback | `gcloud run revisions list --service=auth-service` → `gcloud run services update-traffic auth-service --to-revisions=<REVISION>=100` |
@@ -280,11 +303,12 @@ gcloud run deploy auth-service --image=$IMAGE:$TAG     # keeps all other setting
 |---------|-------------|
 | Deploy fails: `Permission denied on secret` | `create-secrets.mjs` granted access to a different service account than the one passed to `gcloud run deploy` |
 | Log: `Invalid environment configuration` | A required variable is missing; the log names it. Check `env.prod.yaml` and `secrets.flag` |
+| Log: `No tenants in the database` | Import the tenants (§6) into the database the service uses |
 | Log: `connect ENOENT /cloudsql/…/.s.PGSQL.5432` | `--add-cloudsql-instances` missing or wrong; service account lacks `roles/cloudsql.client` |
 | Log: `password authentication failed` | `DATABASE_URL` password differs from `gcloud sql users create`; rebuild the bundle and push secrets again |
 | Container fails to start on `PORT` | Remove `PORT` from `env.prod.yaml` (reserved) and keep `--port=4000` |
 | `mail transport verification failed` | Gmail OAuth values wrong, or refresh token expired (OAuth consent screen still in *Testing*) |
-| 401 `Invalid or missing API key` from the app | App built with a key whose hash isn't in `tenants.prod.json` |
+| 401 `Invalid or missing API key` from the app | The key's hash isn't in the database (import it, §6), or no new revision was started after the import |
 | 403 on the `run.app` URL | Ingress set to load-balancer only (§8B): use the custom domain |
 
 ---
@@ -301,7 +325,7 @@ gcloud run deploy auth-service --image=$IMAGE:$TAG     # keeps all other setting
    ```bash
    MONGODB_URI='mongodb+srv://auth:<password>@cluster0.xxxxx.mongodb.net/auth_service?retryWrites=true&w=majority' \
    GOOGLE_CLIENT_SECRET=… GOOGLE_REFRESH_TOKEN=… ADMIN_API_KEY_HASHES=… \
-   npm run secrets:prepare -- --tenants tenants.prod.json --play-service-account secrets/play-service-account.json \
+   npm run secrets:prepare -- --play-service-account secrets/play-service-account.json \
      --out secrets/auth-service-prod.json
    node deploy/gcp/create-secrets.mjs --file secrets/auth-service-prod.json --service-account $RUN_SA
    ```

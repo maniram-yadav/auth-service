@@ -9,6 +9,8 @@ async function main() {
   const container = createContainer(env, logger);
 
   await container.storage.connect();
+  // Before createApp(): the CORS policy is built from the tenants' origins.
+  await container.tenants.load();
   // Create every tenant's collections and indexes up front (they are otherwise created lazily).
   await Promise.all(container.tenants.list().map((t) => container.tenants.context(t)));
   logger.info(

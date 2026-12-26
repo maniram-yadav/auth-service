@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import type { Logger } from 'pino';
 
-import { physicalNames, TenantCache, type IsolationStrategy, type PhysicalNames } from '../naming.js';
+import { physicalNames, TENANTS_NAME, TenantCache, type IsolationStrategy, type PhysicalNames } from '../naming.js';
 import {
   DuplicateKeyError,
   type NewRefreshToken,
@@ -24,6 +24,7 @@ import {
   accountDdl,
   type AccountTables,
 } from './account-data.js';
+import { PgTenantConfigRepository, tenantConfigDdl } from './tenant-configs.js';
 
 type Queryable = Pick<pg.Pool, 'query'>;
 
@@ -369,6 +370,7 @@ export interface PgStorageOptions {
 export class PgStorageProvider implements StorageProvider {
   readonly driver = 'postgres' as const;
   readonly pool: pg.Pool;
+  readonly tenantConfigs: PgTenantConfigRepository;
   private readonly cache = new TenantCache<TenantStore>((id) => this.build(id));
   private ddlQueue: Promise<unknown> = Promise.resolve();
   private purgeTimer: NodeJS.Timeout | null = null;
@@ -383,6 +385,12 @@ export class PgStorageProvider implements StorageProvider {
     });
     // An idle client erroring (e.g. DB restart) must not crash the process.
     this.pool.on('error', (err) => options.logger.error({ err }, 'PostgreSQL pool error'));
+
+    const schema = ident(options.sharedSchema);
+    const table = `${schema}.${ident(TENANTS_NAME)}`;
+    this.tenantConfigs = new PgTenantConfigRepository(this.pool, table, () =>
+      this.runDdl([`CREATE SCHEMA IF NOT EXISTS ${schema}`, tenantConfigDdl(table)]),
+    );
   }
 
   async connect() {

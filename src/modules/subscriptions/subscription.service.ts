@@ -1,7 +1,7 @@
 import type { Logger } from 'pino';
 
 import { hmacSha256 } from '../../lib/crypto.js';
-import { AppError } from '../../lib/errors.js';
+import { AppError, type ErrorCode } from '../../lib/errors.js';
 import {
   DuplicatePurchaseError,
   type PaymentProvider,
@@ -45,13 +45,22 @@ export interface SubscriptionServiceDeps {
   logger: Logger;
 }
 
-const VERIFICATION_ERRORS: Record<PurchaseVerificationError['reason'], { status: number; code: 'PURCHASE_INVALID' | 'PAYMENT_PENDING' | 'PAYMENT_PROVIDER_UNAVAILABLE' }> = {
+const VERIFICATION_ERRORS: Record<PurchaseVerificationError['reason'], { status: number; code: ErrorCode }> = {
   invalid: { status: 400, code: 'PURCHASE_INVALID' },
   expired: { status: 400, code: 'PURCHASE_INVALID' },
   account_mismatch: { status: 403, code: 'PURCHASE_INVALID' },
   pending: { status: 409, code: 'PAYMENT_PENDING' },
+  incomplete: { status: 409, code: 'PAYMENT_NOT_COMPLETED' },
   unavailable: { status: 503, code: 'PAYMENT_PROVIDER_UNAVAILABLE' },
 };
+
+export function toAppError(e: PurchaseVerificationError): AppError {
+  const { status, code } = VERIFICATION_ERRORS[e.reason];
+  return new AppError(status, code, e.message);
+}
+
+const isActive = (sub: SubscriptionRecord | null): sub is SubscriptionRecord =>
+  !!sub && (sub.expiresAt === null || sub.expiresAt.getTime() > Date.now());
 
 /** Plans, purchases, entitlement status and the tenant's sync interval. */
 export class SubscriptionService {
@@ -108,7 +117,7 @@ export class SubscriptionService {
     const interval = await this.getSyncInterval(tenant);
     const now = Date.now();
     const lifetime = !!sub && sub.expiresAt === null;
-    const active = !!sub && (lifetime || sub.expiresAt!.getTime() > now);
+    const active = isActive(sub);
     return {
       subscription: {
         status: !sub ? 'none' : active ? 'active' : 'expired',
@@ -127,23 +136,43 @@ export class SubscriptionService {
   /** Auto-renewing store subscriptions: once the stored expiry passed, ask the store for the renewed expiry. */
   private async refreshRenewal(tenant: TenantContext, sub: SubscriptionRecord): Promise<SubscriptionRecord> {
     if (sub.expiresAt === null || sub.expiresAt.getTime() > Date.now() || !sub.autoRenewing) return sub;
+    try {
+      return await this.reverify(tenant, sub);
+    } catch (e) {
+      this.deps.logger.warn({ err: e, tenant: tenant.id }, 'renewal check failed; keeping stored expiry');
+      return sub;
+    }
+  }
+
+  /** Copies the provider's current answer into the stored plan, and ends the plan if the provider says it is over. */
+  private async reverify(tenant: TenantContext, sub: SubscriptionRecord): Promise<SubscriptionRecord> {
     const verifier = this.verifiers.get(sub.provider);
     const plan = this.deps.plans.find((p) => p.id === sub.planId);
     if (!verifier || !plan || sub.provider === 'sandbox') return sub;
+    // createdAt / updatedAt belong to the database.
+    const { createdAt: _created, updatedAt: _updated, ...stored } = sub;
     try {
-      const verified = await verifier.verify({
+      const { expiresAt, autoRenewing } = await verifier.verify({
         plan,
         purchaseToken: sub.purchaseToken,
         expectedAccountId: this.accountToken(tenant, sub.userId),
       });
-      return tenant.store.subscriptions.upsert({ ...sub, expiresAt: verified.expiresAt, autoRenewing: verified.autoRenewing });
+      return await tenant.store.subscriptions.upsert({ ...stored, expiresAt, autoRenewing });
     } catch (e) {
-      if (e instanceof PurchaseVerificationError && e.reason === 'expired') {
-        return tenant.store.subscriptions.upsert({ ...sub, autoRenewing: false });
-      }
-      this.deps.logger.warn({ err: e, tenant: tenant.id }, 'renewal check failed; keeping stored expiry');
-      return sub;
+      if (!(e instanceof PurchaseVerificationError) || e.reason !== 'expired') throw e;
+      return tenant.store.subscriptions.upsert({ ...stored, expiresAt: isActive(sub) ? new Date() : sub.expiresAt, autoRenewing: false });
     }
+  }
+
+  /** After a webhook: renewals, cancellations, failed payments and refunds. Throws if the provider can't be asked now. */
+  async refreshFromProvider(tenant: TenantContext, userId: string, provider: PaymentProvider): Promise<void> {
+    const sub = await tenant.store.subscriptions.get(userId);
+    if (sub?.provider !== provider) return;
+    const updated = await this.reverify(tenant, sub);
+    this.deps.logger.info(
+      { tenant: tenant.id, userId, provider, expiresAt: updated.expiresAt?.toISOString() ?? 'never', autoRenewing: updated.autoRenewing },
+      'subscription refreshed from provider',
+    );
   }
 
   // ---------------------------------------------------------------- purchase
@@ -158,17 +187,16 @@ export class SubscriptionService {
 
     // Idempotent: re-sending a token already redeemed by this user just returns the status (restore).
     const existing = await tenant.store.purchases.findByToken(input.provider, input.purchaseToken);
-    if (existing) return this.alreadyRedeemed(tenant, userId, existing.userId);
+    if (existing) return this.alreadyRedeemed(tenant, userId, existing.userId, plan, input);
 
     let verified: VerifiedPurchase;
     try {
       verified = await verifier.verify({ plan, purchaseToken: input.purchaseToken, expectedAccountId: this.accountToken(tenant, userId) });
     } catch (e) {
-      if (e instanceof PurchaseVerificationError) {
-        const mapped = VERIFICATION_ERRORS[e.reason];
-        throw new AppError(mapped.status, mapped.code, e.message);
-      }
-      throw e;
+      throw e instanceof PurchaseVerificationError ? toAppError(e) : e;
+    }
+    if (verified.expiresAt && verified.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(400, 'PURCHASE_INVALID', 'Subscription is not active');
     }
 
     const current = await tenant.store.subscriptions.get(userId);
@@ -188,7 +216,7 @@ export class SubscriptionService {
     } catch (e) {
       if (e instanceof DuplicatePurchaseError) {
         const owner = await tenant.store.purchases.findByToken(input.provider, input.purchaseToken);
-        return this.alreadyRedeemed(tenant, userId, owner?.userId ?? '');
+        return this.alreadyRedeemed(tenant, userId, owner?.userId ?? '', plan, input);
       }
       throw e;
     }
@@ -207,6 +235,10 @@ export class SubscriptionService {
           autoRenewing: verified.autoRenewing,
         });
 
+    // Whichever of the two is no longer needed must not be charged again.
+    if (keepLifetime) await this.cancelRenewal(tenant, input.provider, input.purchaseToken, verified.autoRenewing);
+    else if (current) await this.cancelRenewal(tenant, current.provider, current.purchaseToken, current.autoRenewing);
+
     this.deps.logger.info(
       { tenant: tenant.id, userId, planId: plan.id, provider: input.provider, expiresAt: expiresAt?.toISOString() ?? 'never' },
       'subscription purchased',
@@ -214,9 +246,46 @@ export class SubscriptionService {
     return this.buildStatus(tenant, userId, sub);
   }
 
-  private async alreadyRedeemed(tenant: TenantContext, userId: string, ownerId: string): Promise<SubscriptionStatus> {
+  /** Best effort: the purchase itself has succeeded. Google Play can't be cancelled here; the app tells the user. */
+  private async cancelRenewal(tenant: TenantContext, provider: PaymentProvider, purchaseToken: string, autoRenewing: boolean) {
+    const verifier = this.verifiers.get(provider);
+    if (!autoRenewing || !verifier?.cancelRenewal) return;
+    try {
+      await verifier.cancelRenewal(purchaseToken);
+    } catch (err) {
+      this.deps.logger.error({ err, tenant: tenant.id, provider }, 'replaced subscription could not be cancelled; cancel it by hand');
+    }
+  }
+
+  private async alreadyRedeemed(
+    tenant: TenantContext,
+    userId: string,
+    ownerId: string,
+    plan: Plan,
+    { provider, purchaseToken }: PurchaseInput,
+  ): Promise<SubscriptionStatus> {
     if (ownerId !== userId) {
       throw new AppError(409, 'PURCHASE_ALREADY_USED', 'This purchase is already linked to another account');
+    }
+    // The app and a webhook can redeem at the same moment, and the other one may not have stored the plan yet.
+    if (provider !== 'sandbox' && !isActive(await tenant.store.subscriptions.get(userId))) {
+      try {
+        const verified = await this.verifiers
+          .get(provider)!
+          .verify({ plan, purchaseToken, expectedAccountId: this.accountToken(tenant, userId) });
+        await tenant.store.subscriptions.upsert({
+          userId,
+          planId: plan.id,
+          provider,
+          productId: plan.productId,
+          purchaseToken,
+          expiresAt: this.computeExpiry(plan, provider, verified, null),
+          autoRenewing: verified.autoRenewing,
+        });
+      } catch (e) {
+        if (!(e instanceof PurchaseVerificationError)) throw e;
+        if (e.reason === 'unavailable') throw toAppError(e);
+      }
     }
     return this.status(tenant, userId);
   }

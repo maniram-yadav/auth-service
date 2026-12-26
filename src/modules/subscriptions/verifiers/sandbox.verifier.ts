@@ -8,6 +8,8 @@ export const SANDBOX_TOKEN_PATTERN = /^sandbox_[A-Za-z0-9_-]{16,128}$/;
  */
 export class SandboxVerifier implements PurchaseVerifier {
   readonly provider = 'sandbox' as const;
+  readonly flow = 'sandbox' as const;
+  readonly displayName = 'Test payment (no charge)';
 
   async verify({ purchaseToken }: VerifyRequest): Promise<VerifiedPurchase> {
     if (!SANDBOX_TOKEN_PATTERN.test(purchaseToken)) {

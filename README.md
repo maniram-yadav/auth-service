@@ -28,9 +28,10 @@ Details: [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md).
 
 ```bash
 cp .env.example .env              # set DB_DRIVER + its URL and the two secrets; MAIL_TRANSPORT=console prints codes
+npm install
 cp tenants.example.json tenants.json
 npm run tenant:key -- callblocker_android   # put the printed hash in tenants.json, give the key to the app
-npm install
+npm run tenant:import -- tenants.json       # stores the tenants in the database (must be running)
 npm run dev                       # needs MongoDB (MONGODB_URI) or PostgreSQL (DATABASE_URL)
 # or the full stack (pick the profile that matches DB_DRIVER):
 docker compose --profile mongodb up --build

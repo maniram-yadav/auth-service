@@ -3,17 +3,20 @@ import { z } from 'zod';
 
 import { safeEqual, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
+import { PAYMENT_PROVIDERS, PLAN_IDS } from '../../persistence/types.js';
 import { requireAuth, validateBody } from '../../middleware/security.js';
 import type { TenantContext } from '../../tenancy/tenant-registry.js';
 import type { TokenService } from '../auth/token.service.js';
+import { createPaymentAdminRouter } from '../payments/payment.routes.js';
+import type { PaymentService } from '../payments/payment.service.js';
 import type { PurchaseInput, SubscriptionService } from './subscription.service.js';
 import { intervalSeconds, syncIntervalSchema, type SyncInterval } from './sync-interval.js';
 
 const tenantOf = (req: Request): TenantContext => req.tenant!;
 
 const purchaseSchema = z.strictObject({
-  planId: z.enum(['six_months', 'one_year', 'lifetime'], { error: 'planId must be six_months, one_year or lifetime' }),
-  provider: z.enum(['google_play', 'sandbox'], { error: 'provider must be google_play or sandbox' }),
+  planId: z.enum(PLAN_IDS, { error: `planId must be one of: ${PLAN_IDS.join(', ')}` }),
+  provider: z.enum(PAYMENT_PROVIDERS, { error: `provider must be one of: ${PAYMENT_PROVIDERS.join(', ')}` }),
   purchaseToken: z.string({ error: 'purchaseToken is required' }).min(10).max(4096),
 });
 
@@ -51,9 +54,10 @@ export function createSubscriptionRouter(subscriptions: SubscriptionService, tok
   return router;
 }
 
-export function createAdminRouter(subscriptions: SubscriptionService, adminKeyHashes: readonly string[]): Router {
+export function createAdminRouter(subscriptions: SubscriptionService, payments: PaymentService, adminKeyHashes: readonly string[]): Router {
   const router = Router();
   router.use(requireAdmin(adminKeyHashes));
+  router.use('/payment-routing', createPaymentAdminRouter(payments));
 
   const view = (interval: SyncInterval) => ({ interval, intervalSeconds: intervalSeconds(interval) });
 

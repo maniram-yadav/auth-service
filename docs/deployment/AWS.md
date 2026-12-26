@@ -135,6 +135,8 @@ npm run tenant:key -- callblocker_android
 cp tenants.example.json tenants.prod.json      # edit: real ids, the printed hashes, allowedOrigins for websites
 ```
 
+The tenants go into the database, not into the secret bundle. You import this file in §6.1.
+
 ### 3.2 Admin key (sync-interval API)
 
 ```bash
@@ -148,11 +150,10 @@ mkdir -p secrets
 cp /path/to/play-service-account.json secrets/play-service-account.json
 
 GOOGLE_CLIENT_SECRET='...' GOOGLE_REFRESH_TOKEN='...' ADMIN_API_KEY_HASHES='<hash from 3.2>' \
-npm run secrets:prepare -- --tenants tenants.prod.json \
-  --play-service-account secrets/play-service-account.json --out secrets/auth-service-prod.json
+npm run secrets:prepare -- --play-service-account secrets/play-service-account.json --out secrets/auth-service-prod.json
 ```
 
-The script validates the tenants file, the database URL and the service-account key. It generates
+The script validates the database URL and the service-account key. It generates
 `JWT_ACCESS_SECRET` / `RESET_CODE_SECRET` once and reuses them on later runs. `secrets/` is git-ignored.
 
 ```bash
@@ -234,6 +235,22 @@ aws ecs register-task-definition --cli-input-json file://deploy/aws/task-definit
 
 The rendered file references each secret key by ARN (`…:JWT_ACCESS_SECRET::`). Secret values never appear in it.
 Default size: 0.5 vCPU and 1 GB per task (Argon2 hashing is CPU-bound; scale out rather than up).
+
+### 6.1 Import the tenants
+
+The service refuses to start without a tenant, so do this **before the first deploy**. RDS is private, so the import runs
+as a one-off task inside the VPC (the `auth` cluster is the one created in the ECS service step; create it now if
+it doesn't exist: `aws ecs create-cluster --cluster-name auth`):
+
+```bash
+TENANTS_B64=$(node -p "require('fs').readFileSync('tenants.prod.json').toString('base64')")
+aws ecs run-task --cluster auth --launch-type FARGATE --task-definition auth-service \
+  --network-configuration "awsvpcConfiguration={subnets=[$(echo $PRIVATE_SUBNETS | tr ' ' ',')],securityGroups=[$APP_SG],assignPublicIp=DISABLED}" \
+  --overrides "{\"containerOverrides\":[{\"name\":\"auth-service\",\"command\":[\"sh\",\"-c\",\"echo $TENANTS_B64 | base64 -d | node dist/cli/import-tenants.js -\"]}]}"
+aws logs tail /ecs/auth-service --since 5m      # "Imported into postgres: ..."
+```
+
+ECS limits overrides to 8 kB, so split a very large tenants file into several imports.
 
 ---
 
@@ -380,7 +397,8 @@ aws ecs wait services-stable --cluster auth --services auth-service
 | Change | Action |
 |--------|--------|
 | Code | Steps above (rolling update, zero downtime) |
-| Secret value (e.g. new tenant in `tenants.prod.json`) | `npm run secrets:prepare …`, `put-secret-value`, then `aws ecs update-service --cluster auth --service auth-service --force-new-deployment` |
+| New or changed tenant | Edit `tenants.prod.json`, import it (§6.1), then `aws ecs update-service --cluster auth --service auth-service --force-new-deployment` |
+| Secret value | `npm run secrets:prepare …`, `put-secret-value`, then `aws ecs update-service --cluster auth --service auth-service --force-new-deployment` |
 | New secret **key** | Also re-render and register the task definition (it lists the keys) |
 | Rollback | `aws ecs update-service --cluster auth --service auth-service --task-definition auth-service:<previous revision>` |
 
@@ -406,12 +424,13 @@ aws ecs wait services-stable --cluster auth --services auth-service
 | Tasks stop with `ResourceInitializationError: unable to pull secrets` | Execution role lacks `secretsmanager:GetSecretValue` on `$SECRET_ARN`, or there's no NAT route from the private subnets |
 | `CannotPullContainerError` | No NAT/ECR route; wrong image tag; image built for arm64 (use `--platform linux/amd64`) |
 | Log: `Invalid environment configuration` | A required variable is missing; the log lists it. Check `env.prod.json` and the secret keys |
+| Log: `No tenants in the database` | Import the tenants (§6.1) |
 | Log: `self-signed certificate in certificate chain` / `unable to get local issuer certificate` | Image built without `deploy/aws/Dockerfile.rds`, or `NODE_EXTRA_CA_CERTS` is not set |
 | Log: `no pg_hba.conf entry … no encryption` | `PG_SSL` is not `true` |
 | Log: `ETIMEDOUT` to the database | `DB_SG` doesn't allow 5432 from `APP_SG`; DB in another VPC |
 | Target group: unhealthy | `/health/ready` returns 503 when the DB is down; check the logs |
 | `mail transport verification failed` | Gmail OAuth values wrong, or refresh token expired (OAuth consent screen still in *Testing*) |
-| 401 `Invalid or missing API key` from the app | App built with a different tenant key than `tenants.prod.json` has |
+| 401 `Invalid or missing API key` from the app | The key's hash isn't in the database (import it, §6.1), or the tasks weren't restarted after the import |
 
 ---
 
@@ -426,13 +445,15 @@ aws ecs wait services-stable --cluster auth --services auth-service
    ```bash
    MONGODB_URI='mongodb+srv://auth:<password>@cluster0.xxxxx.mongodb.net/auth_service?retryWrites=true&w=majority' \
    GOOGLE_CLIENT_SECRET=… GOOGLE_REFRESH_TOKEN=… ADMIN_API_KEY_HASHES=… \
-   npm run secrets:prepare -- --tenants tenants.prod.json --play-service-account secrets/play-service-account.json
+   npm run secrets:prepare -- --play-service-account secrets/play-service-account.json
    ```
    If the bundle already had a `DATABASE_URL`, start with a fresh `--out` file. Otherwise the previous value is
    carried over.
 4. In `env.prod.json` set `"DB_DRIVER": "mongodb"` and remove `PG_SSL`, `PG_POOL_MAX` and `NODE_EXTRA_CA_CERTS`.
    Atlas certificates are publicly trusted, so the base image (step 4 without `Dockerfile.rds`) is enough.
 5. Skip §2 and the `DB_SG` rule.
+6. Tenants can be imported from any machine Atlas allows:
+   `DB_DRIVER=mongodb MONGODB_URI='…' npm run tenant:import -- tenants.prod.json`.
 
 > **Amazon DocumentDB** speaks a subset of the MongoDB API and has **not been tested** with this service.
 > Prefer Atlas, or run the full test suite against DocumentDB before relying on it.

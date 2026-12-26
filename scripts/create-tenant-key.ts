@@ -1,9 +1,10 @@
 /**
- * Generates an API key for a tenant and the SHA-256 hash to put in tenants.json.
+ * Generates an API key for a tenant and the SHA-256 hash for its entry in tenants.json.
  *
  *   npm run tenant:key -- <tenant_id>
  *
- * Give the key to the client app (it sends it as X-API-Key). Store only the hash in config.
+ * Give the key to the client app (it sends it as X-API-Key). Only the hash is stored:
+ * put it in tenants.json and load that into the database with `npm run tenant:import -- tenants.json`.
  */
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -20,4 +21,4 @@ const hash = createHash('sha256').update(key).digest('hex');
 
 console.log(`Tenant:        ${tenantId}`);
 console.log(`API key:       ${key}        <- give to the client, never commit`);
-console.log(`apiKeyHashes:  ${hash}   <- add to tenants.json`);
+console.log(`apiKeyHashes:  ${hash}   <- add to tenants.json, then: npm run tenant:import -- tenants.json`);

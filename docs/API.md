@@ -44,8 +44,8 @@ export ACCESS_TOKEN="<tokens.accessToken>"
 export REFRESH_TOKEN="<tokens.refreshToken>"
 ```
 
-The key commands print a key and its SHA-256 hash. The hash goes in the server config (`tenants.json` or
-`ADMIN_API_KEY_HASHES`); the key goes in the request header. See [LOCAL.md](deployment/LOCAL.md) for running the
+The key commands print a key and its SHA-256 hash. The tenant hash is stored in the database
+(`npm run tenant:import`) and the admin hash in `ADMIN_API_KEY_HASHES`; the key goes in the request header. See [LOCAL.md](deployment/LOCAL.md) for running the
 service.
 
 > **Windows:** run the examples in Git Bash or WSL. In Windows PowerShell, `curl` is an alias for

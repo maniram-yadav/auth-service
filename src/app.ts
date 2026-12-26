@@ -10,6 +10,8 @@ import { corsPolicy, createRateLimiters, noStore, requireJsonBody, resolveTenant
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import type { AuthService } from './modules/auth/auth.service.js';
 import type { TokenService } from './modules/auth/token.service.js';
+import { createPaymentReturnRouter, createPaymentRouter, createWebhookRouter } from './modules/payments/payment.routes.js';
+import type { PaymentService } from './modules/payments/payment.service.js';
 import { createAdminRouter, createSubscriptionRouter } from './modules/subscriptions/subscription.routes.js';
 import type { SubscriptionService } from './modules/subscriptions/subscription.service.js';
 import { createRuleSyncRouter } from './modules/sync/rules-sync.js';
@@ -24,11 +26,12 @@ export interface AppDeps {
   tenants: TenantRegistry;
   storage: StorageProvider;
   subscriptions: SubscriptionService;
+  payments: PaymentService;
 }
 
 const REQUEST_ID = /^[\w-]{8,64}$/;
 
-export function createApp({ env, logger, auth, tokens, tenants, storage, subscriptions }: AppDeps): Express {
+export function createApp({ env, logger, auth, tokens, tenants, storage, subscriptions, payments }: AppDeps): Express {
   const app = express();
   const limits = createRateLimiters(env);
 
@@ -50,6 +53,8 @@ export function createApp({ env, logger, auth, tokens, tenants, storage, subscri
   );
   app.use(helmet());
   app.use(corsPolicy([...env.CORS_ORIGINS, ...tenants.allowedOrigins()]));
+  // Before the limiter: a provider sends many events from few addresses. The signature check rejects anyone else.
+  app.use('/webhooks', createWebhookRouter(payments, logger));
   app.use(limits.global);
 
   // Health checks stay outside the tenant/API-key gate so orchestrators can probe them.
@@ -63,6 +68,9 @@ export function createApp({ env, logger, auth, tokens, tenants, storage, subscri
       .json({ status: ready ? 'ok' : 'unavailable', database: ready ? 'up' : 'down', driver: storage.driver });
   });
 
+  // Opened by the browser after a hosted payment, so it can't send an API key.
+  app.use('/payments', createPaymentReturnRouter(env.PAYMENT_RETURN_APP_URL));
+
   // Tenant first: unknown clients are rejected before their body is even parsed.
   // Small bodies everywhere; rule sync uploads up to 2000 rules, so it gets a larger (still bounded) limit.
   const smallJson = express.json({ limit: '10kb', strict: true });
@@ -71,9 +79,9 @@ export function createApp({ env, logger, auth, tokens, tenants, storage, subscri
     (req.path.startsWith('/v1/sync/') ? syncJson : smallJson)(req, res, next),
   );
   app.use('/api/v1/auth', createAuthRouter(auth, tokens, limits));
-  app.use('/api/v1/subscriptions', createSubscriptionRouter(subscriptions, tokens));
+  app.use('/api/v1/subscriptions', createSubscriptionRouter(subscriptions, tokens), createPaymentRouter(payments, tokens, limits));
   app.use('/api/v1/sync', createRuleSyncRouter(tokens));
-  app.use('/api/v1/admin', createAdminRouter(subscriptions, env.ADMIN_API_KEY_HASHES));
+  app.use('/api/v1/admin', createAdminRouter(subscriptions, payments, env.ADMIN_API_KEY_HASHES));
 
   app.use(notFound);
   app.use(errorHandler(logger, env.NODE_ENV === 'development'));

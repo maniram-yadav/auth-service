@@ -8,7 +8,7 @@ Run the auth service on your machine for development and for testing the Android
 | **B. Node + PGlite** | Node.js 22 only | Fastest start, no database install (PostgreSQL in-process, good on Windows) |
 | **C. Node + your own DB** | Node.js 22 + local MongoDB or PostgreSQL | Debugging with your usual DB tools |
 
-All three use the same `.env`, `tenants.json` and verification steps.
+All three use the same `.env`, tenants and verification steps.
 
 > Commands are shown for **PowerShell** (Windows) and **bash** (macOS/Linux/Git Bash). Run everything from the
 > `auth-service` folder.
@@ -60,13 +60,12 @@ PORT=4000
 DB_DRIVER=postgres                 # or mongodb
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres     # setup B (PGlite)
 MONGODB_URI=mongodb://127.0.0.1:27017/auth_service                    # setup C with MongoDB
-TENANTS_FILE=./tenants.json
 MAIL_TRANSPORT=console             # reset codes are printed in the service log
 PAYMENTS_SANDBOX_ENABLED=true      # lets the app "buy" plans without Google Play
 RATE_LIMIT_ENABLED=true
 ```
 
-> With setup **A**, Docker Compose overrides `MONGODB_URI`, `DATABASE_URL` and `TENANTS_FILE` (see
+> With setup **A**, Docker Compose overrides `MONGODB_URI` and `DATABASE_URL` (see
 > `docker-compose.yml`). You only choose `DB_DRIVER`.
 
 ---
@@ -106,6 +105,9 @@ fill in the second example tenant (every tenant needs a real hash):
 }
 ```
 
+The service reads tenants from the database, not from this file. You import the file in step 6, once the database
+is running.
+
 Keep the **API key** for the next steps and for the app's `EXPO_PUBLIC_AUTH_API_KEY`.
 
 ## 5. (Optional) Admin key for the sync-interval API
@@ -119,6 +121,9 @@ Put the printed hash into `.env` as `ADMIN_API_KEY_HASHES=<hash>`, and keep the 
 
 ## 6. Start the database and the service
 
+The service refuses to start until the database contains at least one tenant, so each setup below has an import
+step. Repeat it, then restart the service, whenever you change a tenant.
+
 ### Setup A: Docker Compose
 
 ```bash
@@ -126,6 +131,15 @@ Put the printed hash into `.env` as `ADMIN_API_KEY_HASHES=<hash>`, and keep the 
 docker compose --profile postgres up --build
 # DB_DRIVER=mongodb in .env
 docker compose --profile mongodb up --build
+```
+
+The service restarts until you import the tenants. From another terminal, in Bash:
+```bash
+docker compose --profile postgres run --rm -T auth-service node dist/cli/import-tenants.js - < tenants.json
+```
+In PowerShell (use `--profile mongodb` with MongoDB):
+```powershell
+Get-Content tenants.json -Raw | docker compose --profile postgres run --rm -T auth-service node dist/cli/import-tenants.js -
 ```
 
 - First build takes a few minutes. Add `-d` to run in the background, and use `docker compose logs -f auth-service` for logs.
@@ -139,8 +153,9 @@ Terminal 1, a real PostgreSQL 17 engine running inside Node (data kept in `./.pg
 npx pglite-server --db=./.pgdata --port=5432 --max-connections=10
 ```
 
-Terminal 2, the service with auto-reload:
+Terminal 2, import the tenants, then start the service with auto-reload:
 ```bash
+npm run tenant:import -- tenants.json
 npm run dev
 ```
 
@@ -155,7 +170,8 @@ npm run dev
    CREATE DATABASE auth_service OWNER auth_service;
    ```
 2. Point `.env` at it (`DB_DRIVER` plus `MONGODB_URI` or `DATABASE_URL`).
-3. `npm run dev`
+3. `npm run tenant:import -- tenants.json`
+4. `npm run dev`
 
 Tables, collections and indexes are created automatically on start-up.
 
@@ -289,9 +305,9 @@ npm test      # starts its own MongoDB + PostgreSQL; does not use your .env or d
 | Symptom | Cause / fix |
 |---------|-------------|
 | `Invalid environment configuration: - JWT_ACCESS_SECRET …` | Secret missing or shorter than 32 characters (step 3) |
-| `No tenants configured` / `ENOENT tenants.json` | Create `tenants.json` (step 4); check `TENANTS_FILE` |
+| `No tenants in the database` | Run `npm run tenant:import -- tenants.json` (step 6) |
 | `apiKeyHashes entries must be SHA-256 hex digests` | Paste the **hash**, not the key, and replace the example placeholders |
-| `401 Invalid or missing API key` | Send the **key** in `X-API-Key`; it must match a hash in `tenants.json`; restart after editing |
+| `401 Invalid or missing API key` | Send the **key** in `X-API-Key`; its hash must be in the database: re-run `npm run tenant:import`, then restart |
 | `403 Origin is not allowed` | Browser request: add the origin to the tenant's `allowedOrigins` |
 | `ECONNREFUSED 127.0.0.1:5432` / `:27017` | Database not running, or wrong port in `DATABASE_URL` / `MONGODB_URI` |
 | `password authentication failed` (Compose) | `POSTGRES_PASSWORD` changed after the volume was created: `docker compose down -v` |

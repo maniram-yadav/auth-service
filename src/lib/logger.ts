@@ -8,6 +8,8 @@ import type { Env } from '../config/env.js';
 export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers["x-api-key"]',
+  'req.headers["x-admin-key"]',
+  'req.headers["stripe-signature"]',
   'req.headers.cookie',
   '*.password',
   '*.confirmPassword',

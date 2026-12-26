@@ -1,6 +1,5 @@
-import { readFileSync,existsSync ,readdirSync } from 'node:fs';
 import { z } from 'zod';
-import { resolve } from 'node:path';
+
 /**
  * Tenant id doubles as the collection / database name prefix, so it is restricted to a
  * safe character set: lower-case letter first, then lower-case letters, digits or "_".
@@ -28,7 +27,7 @@ export const TenantConfigSchema = z.strictObject({
     .default({}),
 });
 
-export const TenantsFileSchema = z
+const TenantsSchema = z
   .strictObject({ tenants: z.array(TenantConfigSchema).min(1, 'At least one tenant is required') })
   .superRefine((file, ctx) => {
     const ids = new Set<string>();
@@ -47,49 +46,9 @@ export const TenantsFileSchema = z
 
 export type TenantConfig = z.output<typeof TenantConfigSchema>;
 
-/** Loads tenant definitions from TENANTS_JSON (inline) or TENANTS_FILE (path). */
-export function loadTenantConfigs(source: { TENANTS_JSON?: string | undefined; TENANTS_FILE?: string | undefined }): TenantConfig[] {
-  let raw: string;
-  let origin: string;
-  if (source.TENANTS_JSON) {
-    raw = source.TENANTS_JSON;
-    console.log("Tenant Json ", source.TENANTS_JSON);
-    origin = 'TENANTS_JSON';
-  } else if (source.TENANTS_FILE) {
-
-    // 1 read current working directory
-    console.log('Current Working Directory:', process.cwd());
-    const entries = readdirSync(process.cwd(), { withFileTypes: true });
-    console.log(
-      'Files & Folders in CWD:',
-      entries.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
-    );
-
-    // 2. Resolve relative to the current working directory (usually /usr/src/app)
-    const resolvedPath = resolve(process.cwd(), source.TENANTS_FILE);
-    console.log('Current wd:', process.cwd());
-    console.log('Tenant Json:', resolvedPath);
-    console.log("Tenant Json ", source.TENANTS_FILE);
-    console.log(typeof resolvedPath);
-    // 3. Optional safety check for clearer error messages
-    if (!existsSync(resolvedPath)) {
-      throw new Error(`Tenants file not found at: ${resolvedPath}`);
-    }
-    raw = readFileSync(resolvedPath, 'utf8');
-    console.log("file loaded");  
-    origin = source.TENANTS_FILE;
-
-  } else {
-    throw new Error('No tenants configured: set TENANTS_FILE (path to tenants.json) or TENANTS_JSON');
-  }
-
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch (e) {
-    throw new Error(`${origin} is not valid JSON: ${(e as Error).message}`);
-  }
-  const parsed = TenantsFileSchema.safeParse(json);
+/** Validates a `{ tenants: [...] }` document. `origin` says where it came from, for the error message. */
+export function parseTenantConfigs(document: unknown, origin: string): TenantConfig[] {
+  const parsed = TenantsSchema.safeParse(document);
   if (!parsed.success) {
     const details = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid tenant configuration in ${origin}:\n${details}`);

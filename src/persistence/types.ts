@@ -6,6 +6,8 @@
  * failed-login counting) is a single atomic operation in each implementation.
  */
 
+import type { TenantConfig } from '../tenancy/tenant.js';
+
 export type DbDriver = 'mongodb' | 'postgres';
 
 export interface UserRecord {
@@ -99,8 +101,11 @@ export interface PasswordResetRepository {
 
 // ------------------------------------------------------------------ subscriptions
 
-export type PlanId = 'six_months' | 'one_year' | 'lifetime';
-export type PaymentProvider = 'google_play' | 'sandbox';
+export const PLAN_IDS = ['six_months', 'one_year', 'lifetime'] as const;
+export type PlanId = (typeof PLAN_IDS)[number];
+/** Every provider this version knows. The databases store the id as plain text, so adding one needs no migration. */
+export const PAYMENT_PROVIDERS = ['stripe', 'google_play', 'sandbox'] as const;
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
 /** The user's current entitlement (one row per user). */
 export interface SubscriptionRecord {
@@ -192,9 +197,18 @@ export interface TenantStore {
   settings: AppSettingsRepository;
 }
 
+/** Tenant definitions, shared by all tenants and read once at startup. */
+export interface TenantConfigRepository {
+  /** Every stored tenant, ordered by id. Callers validate the result: rows may have been edited by hand. */
+  list(): Promise<TenantConfig[]>;
+  /** Creates or fully replaces the given tenants, matched by id. */
+  upsert(tenants: readonly TenantConfig[]): Promise<void>;
+}
+
 /** A database backend. One instance per process. */
 export interface StorageProvider {
   readonly driver: DbDriver;
+  readonly tenantConfigs: TenantConfigRepository;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   isHealthy(): Promise<boolean>;

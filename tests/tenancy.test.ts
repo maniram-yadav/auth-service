@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { loadTenantConfigs } from '../src/tenancy/tenant.js';
+import { importTenants } from '../src/tenancy/import-tenants.js';
+import { parseTenantConfigs } from '../src/tenancy/tenant.js';
+import { TenantRegistry } from '../src/tenancy/tenant-registry.js';
 import { physicalNames } from '../src/persistence/naming.js';
 import { DRIVERS, testDriver } from './drivers.js';
 import { buildApp, resetCodeFrom, validUser } from './helpers.js';
-import { TEST_KEYS, WEB_ORIGIN } from './setup-env.js';
+import { TEST_KEYS, TEST_TENANTS, WEB_ORIGIN } from './setup-env.js';
 
 describe.each(DRIVERS)('multi-tenancy on %s', (driver) => {
   const db = testDriver(driver, 'tenancy');
@@ -151,12 +153,43 @@ describe.each(DRIVERS)('multi-tenancy on %s', (driver) => {
   describe('tenant configuration', () => {
     const valid = { id: 'shop_web', name: 'Shop', apiKeyHashes: ['a'.repeat(64)] };
 
+    const parse = (...tenants: unknown[]) => parseTenantConfigs({ tenants }, 'test');
+
     it('validates ids, key hashes and duplicates', () => {
-      expect(() => loadTenantConfigs({ TENANTS_JSON: JSON.stringify({ tenants: [{ ...valid, id: 'Bad-Id' }] }) })).toThrow(/id/);
-      expect(() => loadTenantConfigs({ TENANTS_JSON: JSON.stringify({ tenants: [{ ...valid, apiKeyHashes: ['plain-key'] }] }) })).toThrow(/SHA-256/);
-      expect(() => loadTenantConfigs({ TENANTS_JSON: JSON.stringify({ tenants: [valid, { ...valid, id: 'other_web' }] }) })).toThrow(/more than one tenant/);
-      expect(() => loadTenantConfigs({ TENANTS_JSON: JSON.stringify({ tenants: [valid, valid] }) })).toThrow(/Duplicate tenant id/);
-      expect(loadTenantConfigs({ TENANTS_JSON: JSON.stringify({ tenants: [valid] }) })[0]).toMatchObject({ enabled: true, allowedOrigins: [] });
+      expect(() => parse({ ...valid, id: 'Bad-Id' })).toThrow(/id/);
+      expect(() => parse({ ...valid, apiKeyHashes: ['plain-key'] })).toThrow(/SHA-256/);
+      expect(() => parse(valid, { ...valid, id: 'other_web' })).toThrow(/more than one tenant/);
+      expect(() => parse(valid, valid)).toThrow(/Duplicate tenant id/);
+      expect(parse(valid)[0]).toMatchObject({ enabled: true, allowedOrigins: [] });
+    });
+
+    it('loads tenants from the database', async () => {
+      const storage = db.storage('collection', 'auth_');
+      const registry = new TenantRegistry(storage);
+      await expect(registry.load()).rejects.toThrow(/No tenants in the database/);
+
+      await importTenants(storage, TEST_TENANTS);
+      await registry.load();
+      expect(registry.list()).toEqual([...TEST_TENANTS].sort((a, b) => a.id.localeCompare(b.id)));
+      expect(registry.findByApiKey(TEST_KEYS.web)?.id).toBe('web_portal');
+      expect(registry.allowedOrigins()).toEqual([WEB_ORIGIN]);
+    });
+
+    it('import replaces tenants by id, keeps the others, and writes nothing when the result is invalid', async () => {
+      const storage = db.storage('collection', 'auth_');
+      const registry = new TenantRegistry(storage);
+      const hash = 'b'.repeat(64);
+      await importTenants(storage, parse({ ...valid, mail: { appName: 'Shop' } }, { ...valid, id: 'other_web', apiKeyHashes: [hash] }));
+      await importTenants(storage, parse({ ...valid, name: 'Renamed', enabled: false }));
+      await registry.load();
+      expect(registry.get('shop_web')).toEqual({ ...valid, name: 'Renamed', enabled: false, allowedOrigins: [], mail: {} });
+      expect(registry.get('other_web')?.apiKeyHashes).toEqual([hash]);
+
+      const clash = parse({ ...valid, name: 'Not written' }, { ...valid, id: 'third_web', apiKeyHashes: [hash] });
+      await expect(importTenants(storage, clash)).rejects.toThrow(/more than one tenant/);
+      await registry.load();
+      expect(registry.get('shop_web')?.name).toBe('Renamed');
+      expect(registry.get('third_web')).toBeUndefined();
     });
   });
 });

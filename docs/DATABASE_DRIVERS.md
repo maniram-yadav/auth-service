@@ -34,9 +34,14 @@ GRANT CREATE ON DATABASE auth_service TO auth_service;
 
 ### Docker Compose
 ```bash
-cp .env.example .env && cp tenants.example.json tenants.json   # set DB_DRIVER in .env
+cp .env.example .env                            # set DB_DRIVER in .env
 docker compose --profile mongodb  up --build    # DB_DRIVER=mongodb
 docker compose --profile postgres up --build    # DB_DRIVER=postgres
+```
+
+The service restarts until the database contains a tenant. Import yours from another terminal (Bash):
+```bash
+docker compose --profile <mongodb|postgres> run --rm -T auth-service node dist/cli/import-tenants.js - < tenants.json
 ```
 
 On startup the log shows `MongoDB connected` or `PostgreSQL connected`, then

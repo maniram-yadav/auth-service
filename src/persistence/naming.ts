@@ -17,6 +17,9 @@ const BASE = {
   appSettings: 'app_settings',
 } as const;
 
+/** Shared collection / table with the tenant definitions. Can't clash with tenant data: those names contain "_". */
+export const TENANTS_NAME = 'tenants';
+
 export type LogicalName = keyof typeof BASE;
 
 export type PhysicalNames = {

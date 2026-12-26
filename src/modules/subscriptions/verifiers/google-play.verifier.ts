@@ -51,6 +51,8 @@ interface ProductPurchase {
  */
 export class GooglePlayVerifier implements PurchaseVerifier {
   readonly provider = 'google_play' as const;
+  readonly flow = 'play_billing' as const;
+  readonly displayName = 'Google Play';
   private readonly http: typeof fetch;
   private accessToken: { value: string; expiresAt: number } | null = null;
 
@@ -60,6 +62,10 @@ export class GooglePlayVerifier implements PurchaseVerifier {
 
   async verify(request: VerifyRequest): Promise<VerifiedPurchase> {
     return request.plan.storeType === 'subs' ? this.verifySubscription(request) : this.verifyProduct(request);
+  }
+
+  async manageUrl(): Promise<string> {
+    return `https://play.google.com/store/account/subscriptions?package=${encodeURIComponent(this.config.packageName)}`;
   }
 
   private async verifySubscription({ plan, purchaseToken, expectedAccountId }: VerifyRequest): Promise<VerifiedPurchase> {

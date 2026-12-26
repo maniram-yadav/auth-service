@@ -61,7 +61,6 @@ describe.each(DRIVERS)('security on %s', (driver) => {
       expect(() => loadEnv({ ...process.env, JWT_ACCESS_SECRET: 'short' })).toThrow(/JWT_ACCESS_SECRET/);
       expect(() => loadEnv({ ...process.env, MAIL_TRANSPORT: 'gmail', GMAIL_USER: undefined })).toThrow(/GMAIL_USER/);
       expect(() => loadEnv({ ...process.env, NODE_ENV: 'production', MAIL_TRANSPORT: 'console' })).toThrow(/MAIL_TRANSPORT/);
-      expect(() => loadEnv({ ...process.env, TENANTS_JSON: undefined, TENANTS_FILE: undefined })).toThrow(/TENANTS_FILE/);
     });
   });
 });

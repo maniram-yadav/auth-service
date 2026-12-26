@@ -13,3 +13,4 @@ secrets/
 *.pem
 *-service-account*.json
 .pgdata/
+tenants*.json

@@ -115,6 +115,7 @@ export interface RateLimiters {
   refresh: RequestHandler;
   forgotPassword: RequestHandler;
   resetPassword: RequestHandler;
+  checkout: RequestHandler;
 }
 
 const clientIp = (req: Request) => ipKeyGenerator(req.ip ?? '0.0.0.0');
@@ -151,5 +152,6 @@ export function createRateLimiters(env: Pick<Env, 'RATE_LIMIT_ENABLED'>): RateLi
     refresh: make(15, 60, { keyGenerator: perTenantIp }),
     forgotPassword: make(60, 5, { keyGenerator: perAccount }),
     resetPassword: make(15, 10, { keyGenerator: perAccount }),
+    checkout: make(15, 20, { keyGenerator: perTenantIp }),
   };
 }

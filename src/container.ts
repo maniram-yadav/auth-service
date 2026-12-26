@@ -9,14 +9,16 @@ import { TokenService } from './modules/auth/token.service.js';
 import { ConsoleMailer, MemoryMailer } from './modules/mail/dev.mailers.js';
 import { GmailMailer } from './modules/mail/gmail.mailer.js';
 import type { Mailer } from './modules/mail/mailer.js';
+import { PaymentService } from './modules/payments/payment.service.js';
 import { createStorage } from './persistence/index.js';
 import { planCatalog } from './modules/subscriptions/plans.js';
 import { SubscriptionService } from './modules/subscriptions/subscription.service.js';
 import { GooglePlayVerifier, type GoogleServiceAccount } from './modules/subscriptions/verifiers/google-play.verifier.js';
 import { SandboxVerifier } from './modules/subscriptions/verifiers/sandbox.verifier.js';
+import { StripeVerifier } from './modules/subscriptions/verifiers/stripe.verifier.js';
 import type { PurchaseVerifier } from './modules/subscriptions/verifiers/verifier.js';
 import type { StorageProvider } from './persistence/types.js';
-import { loadTenantConfigs, type TenantConfig } from './tenancy/tenant.js';
+import type { TenantConfig } from './tenancy/tenant.js';
 import { TenantRegistry } from './tenancy/tenant-registry.js';
 
 export interface Container {
@@ -28,28 +30,50 @@ export interface Container {
   tenants: TenantRegistry;
   storage: StorageProvider;
   subscriptions: SubscriptionService;
+  payments: PaymentService;
 }
 
 function loadServiceAccount(env: Env): GoogleServiceAccount {
-  console.log("Reading play service file");
+  if (!env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON && !env.GOOGLE_PLAY_SERVICE_ACCOUNT_FILE) {
+    throw new Error('set GOOGLE_PLAY_SERVICE_ACCOUNT_FILE or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON');
+  }
   const raw = env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON ?? readFileSync(env.GOOGLE_PLAY_SERVICE_ACCOUNT_FILE!, 'utf8');
-   console.log("play service file reading done");
   const parsed = JSON.parse(raw) as Partial<GoogleServiceAccount>;
   if (!parsed.client_email || !parsed.private_key) throw new Error('Google Play service account JSON is missing client_email/private_key');
   return parsed as GoogleServiceAccount;
 }
 
+/** Every payment provider that is configured. Which of them is used is decided per payment, see PaymentService. */
 export function createVerifiers(env: Env, logger: Logger, fetchImpl?: typeof fetch): PurchaseVerifier[] {
   const verifiers: PurchaseVerifier[] = [];
-  if (env.GOOGLE_PLAY_PACKAGE_NAME) {
+  if (env.STRIPE_SECRET_KEY) {
+    const testMode = env.STRIPE_SECRET_KEY.includes('_test_');
+    if (testMode && env.NODE_ENV === 'production') logger.warn('Stripe uses a test key: test cards unlock paid plans');
     verifiers.push(
-      new GooglePlayVerifier({
-        packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
-        serviceAccount: loadServiceAccount(env),
+      new StripeVerifier({
+        secretKey: env.STRIPE_SECRET_KEY,
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        successUrl: `${env.PUBLIC_BASE_URL}/payments/return?status=success`,
+        cancelUrl: `${env.PUBLIC_BASE_URL}/payments/return?status=closed`,
         logger,
         ...(fetchImpl ? { fetch: fetchImpl } : {}),
       }),
     );
+  }
+  if (env.GOOGLE_PLAY_PACKAGE_NAME) {
+    // A missing key file must not stop sign-in and the other providers from working.
+    try {
+      verifiers.push(
+        new GooglePlayVerifier({
+          packageName: env.GOOGLE_PLAY_PACKAGE_NAME,
+          serviceAccount: loadServiceAccount(env),
+          logger,
+          ...(fetchImpl ? { fetch: fetchImpl } : {}),
+        }),
+      );
+    } catch (e) {
+      logger.error({ reason: e instanceof Error ? e.message : e }, 'Google Play is OFF: its service account could not be read');
+    }
   }
   if (env.PAYMENTS_SANDBOX_ENABLED) verifiers.push(new SandboxVerifier());
   return verifiers;
@@ -85,16 +109,26 @@ export function createContainer(
 ): Container {
   const mailer = overrides.mailer ?? createMailer(env, logger);
   const storage = overrides.storage ?? createStorage(env, logger);
-  const tenantConfigs = overrides.tenantConfigs ?? loadTenantConfigs(env);
-  const tenants = new TenantRegistry(tenantConfigs, storage);
+  const tenants = new TenantRegistry(storage, overrides.tenantConfigs);
   const tokens = new TokenService(env);
   const auth = new AuthService({ config: env, passwords: new PasswordService(), tokens, mailer, logger });
+  const plans = planCatalog(env);
+  const verifiers = overrides.verifiers ?? createVerifiers(env, logger);
   const subscriptions = new SubscriptionService({
-    plans: planCatalog(env),
-    verifiers: [] as PurchaseVerifier[] ,
+    plans,
+    verifiers,
     defaultSyncInterval: { value: env.SUBSCRIPTION_SYNC_INTERVAL_VALUE, unit: env.SUBSCRIPTION_SYNC_INTERVAL_UNIT },
     accountSecret: env.RESET_CODE_SECRET,
     logger,
   });
-  return { env, logger, mailer, tokens, auth, tenants, storage, subscriptions };
+  const payments = new PaymentService({
+    verifiers,
+    subscriptions,
+    tenants,
+    plans,
+    defaultProviders: env.PAYMENT_DEFAULT_PROVIDERS,
+    appName: env.APP_NAME,
+    logger,
+  });
+  return { env, logger, mailer, tokens, auth, tenants, storage, subscriptions, payments };
 }

@@ -78,12 +78,19 @@ because the repository itself belongs to one tenant.
 
 ### 2.4 Where tenants are configured
 
-Tenants are loaded at startup from **`TENANTS_FILE`** (a JSON file) or **`TENANTS_JSON`** (inline, e.g. from a
-secret manager) and validated with Zod. The service refuses to boot on invalid ids, non-hash keys,
-duplicate ids, or one key shared by two tenants.
+Tenants are stored in the service's own database and loaded once at startup:
 
-Why a file instead of a database collection: there is no admin surface to secure, changes go through review,
-and it is fast in-memory. Moving to a DB-backed tenant registry with an admin API is listed in §10.
+| Driver | Location |
+|--------|----------|
+| MongoDB | Collection `tenants` in the database named in `MONGODB_URI` |
+| PostgreSQL | Table `tenants` in the `PG_SCHEMA` schema (created automatically) |
+
+The location is the same for both isolation strategies. The configuration is validated with Zod, and the service
+refuses to boot when there are no tenants, or on invalid ids, non-hash keys, or one key shared by two tenants.
+
+Tenants are written with `npm run tenant:import -- <file.json>`, which creates or fully replaces each tenant in the
+file by id and leaves other tenants alone. The service itself never reads a tenants file. Requests use the in-memory
+copy, so **a change takes effect when the instances restart**.
 
 ---
 
@@ -113,8 +120,9 @@ Client (Android app / website / partner server)
 
 | File | Responsibility |
 |------|----------------|
-| `src/tenancy/tenant.ts` | `TenantConfig` schema, tenant id rules, `loadTenantConfigs()` (file or inline JSON) |
-| `src/tenancy/tenant-registry.ts` | In-memory index by id and by API-key hash; `context()` builds a `TenantContext` |
+| `src/tenancy/tenant.ts` | `TenantConfig` schema, tenant id rules, `parseTenantConfigs()` validation |
+| `src/tenancy/import-tenants.ts`, `src/cli/import-tenants.ts` | Validate and write tenants to the database (`npm run tenant:import`) |
+| `src/tenancy/tenant-registry.ts` | `load()` reads the tenants from the database; in-memory index by id and by API-key hash; `context()` builds a `TenantContext` |
 | `src/persistence/types.ts` | Storage-agnostic repository ports and `StorageProvider` |
 | `src/persistence/naming.ts` | `physicalNames()`: collection/table/namespace names for both strategies |
 | `src/persistence/mongo/mongo-storage.ts` | Binds Mongoose schemas to per-tenant collections/DBs, creates indexes once, caches |
@@ -166,7 +174,7 @@ The API now returns `user.tenant` alongside `user.id`.
 | Data leak through a forgotten tenant filter | No global models or tables; every repository is bound to one tenant | `stores each tenant in its own collections` (both drivers) |
 | One tenant exhausts another's rate limits | Credential limiter keys include the tenant id | covered by limiter key design |
 | Collection/table-name injection | Tenant id regex enforced at config load and in `physicalNames()`; PostgreSQL identifiers are also quoted | `validates ids, key hashes and duplicates` |
-| Leaked config file | Only SHA-256 hashes of keys are stored; `tenants.json` is git-ignored | — |
+| Leaked tenant configuration | Only SHA-256 hashes of keys are stored, in the database and in import files | — |
 
 All earlier controls still apply: Argon2id, lockout, generic errors, refresh rotation with reuse detection,
 `sanitizeFilter`, strict schemas, Helmet, no-store, request IDs and log redaction.
@@ -179,15 +187,16 @@ All earlier controls still apply: Argon2id, lockout, generic errors, refresh rot
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `TENANTS_FILE` | — | Path to `tenants.json` (required unless `TENANTS_JSON` is set) |
-| `TENANTS_JSON` | — | Inline JSON with the same shape; takes precedence |
 | `DB_DRIVER` | `mongodb` | `mongodb` or `postgres` (see [DATABASE_DRIVERS.md](DATABASE_DRIVERS.md)) |
 | `TENANT_ISOLATION` | `collection` | `collection` (prefixed collections/tables) or `database` (DB per tenant in MongoDB, schema per tenant in PostgreSQL) |
 | `TENANT_DB_PREFIX` | `auth_` | Database (MongoDB) or schema (PostgreSQL) prefix for the `database` strategy |
 | `CORS_ORIGINS` | — | Extra origins; tenant origins are added automatically |
+| ~~`TENANTS_FILE`~~, ~~`TENANTS_JSON`~~ | — | **Removed**, ignored if set. Tenants are in the database (§2.4) |
 | ~~`API_KEYS`~~ | — | **Removed.** Superseded by per-tenant keys |
 
-### 6.2 `tenants.json`
+### 6.2 Import file (`tenants.json`)
+
+Input for `npm run tenant:import`. Omitted optional fields are reset to their defaults.
 
 ```json
 {
@@ -211,8 +220,8 @@ All earlier controls still apply: Argon2id, lockout, generic errors, refresh rot
 }
 ```
 
-- `apiKeyHashes` takes several entries, which allows zero-downtime **key rotation**: add the new hash, deploy,
-  switch the client, then remove the old hash.
+- `apiKeyHashes` takes several entries, which allows zero-downtime **key rotation**: import the new hash next
+  to the old one, restart, switch the client, then remove the old hash.
 - `mail.from` must be the Gmail account or one of its verified "Send mail as" aliases.
 
 ---
@@ -260,22 +269,23 @@ curl -X POST https://auth.example.com/api/v1/auth/register \
 ### 9.1 Onboard a new app or website
 1. Choose an id, e.g. `partner_portal`.
 2. `npm run tenant:key -- partner_portal`. Give the **key** to the client team through a secure channel.
-3. Add an entry to `tenants.json` with the printed **hash**, plus `allowedOrigins` for browser clients and
+3. Add an entry to a tenants file with the printed **hash**, plus `allowedOrigins` for browser clients and
    optional `mail` branding.
-4. Deploy or restart. Startup logs `tenants ready` with the new id, and its collections and indexes are created.
+4. `npm run tenant:import -- tenants.json`, then restart the service. Startup logs `tenants ready` with the new id, and its collections and indexes are created.
 5. The client sends `X-API-Key` on every request. Browser clients must call from an allowed origin.
 
 ### 9.2 Rotate a tenant's key
-Add the new hash next to the old one, deploy, switch the client to the new key, then remove the old hash and deploy.
+Add the new hash next to the old one, import and restart, switch the client to the new key, then remove the old hash,
+import and restart.
 
 ### 9.3 Disable a tenant
-Set `"enabled": false` and deploy. Requests get 403 and the data is kept. Re-enable at any time.
+Set `"enabled": false`, import and restart. Leaving a tenant out of the file does **not** disable it. Requests get 403 and the data is kept. Re-enable at any time.
 
 ### 9.4 Delete a tenant's data
 Collection strategy: drop `<id>_users`, `<id>_refresh_tokens` and `<id>_password_resets` (collections or tables;
 in PostgreSQL drop `<id>_refresh_tokens` and `<id>_password_resets` before `<id>_users`, or use `CASCADE`). Database
-strategy: drop the database (MongoDB) or `DROP SCHEMA "<prefix><id>" CASCADE` (PostgreSQL). Then remove the tenant
-entry. Take a backup first.
+strategy: drop the database (MongoDB) or `DROP SCHEMA "<prefix><id>" CASCADE` (PostgreSQL). Then delete
+the tenant's entry from `tenants` and restart. Take a backup first.
 
 ### 9.5 Migrate the existing single-tenant data (MongoDB only)
 The previous version (MongoDB only) stored data in `users`, `refreshtokens` and `passwordresets`.
@@ -310,7 +320,7 @@ Changing `DB_DRIVER` likewise points the service at a different, empty store. Se
 - **Configuration changes:** require a restart (or rolling deploy). This is a deliberate choice for auditability.
 
 ### Future enhancements
-1. A DB-backed tenant registry with an authenticated admin API and hot reload.
+1. An authenticated admin API for tenants, with hot reload (today: import command + restart).
 2. Per-tenant policies: password rules, token TTLs, lockout thresholds and rate limits.
 3. Per-tenant mail transports or credentials, for different Google Workspace senders.
 4. Per-tenant JWT signing keys (RS256 with JWKS), so tenants can verify tokens themselves.

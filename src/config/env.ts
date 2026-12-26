@@ -1,8 +1,13 @@
 import { z } from 'zod';
 
+import { PAYMENT_PROVIDERS } from '../persistence/types.js';
+
 const bool = z
   .enum(['true', 'false', '1', '0'])
   .transform((v) => v === 'true' || v === '1');
+
+/** An empty value (KEY=) in an .env file means "not set". */
+const optional = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional());
 
 const csv = z
   .string()
@@ -53,10 +58,6 @@ const EnvSchema = z
     /** Extra browser origins allowed by CORS (tenant allowedOrigins are added automatically). */
     CORS_ORIGINS: csv,
 
-    /** Path to tenants.json (see tenants.example.json). Ignored when TENANTS_JSON is set. */
-    TENANTS_FILE: z.string().optional(),
-    /** Inline tenants JSON — handy for containers / secret managers. */
-    TENANTS_JSON: z.string().optional(),
     /**
      * "collection": <tenant>_users etc. in a shared database (MongoDB) / schema (PostgreSQL).
      * "database":   one database (MongoDB) / schema (PostgreSQL) per tenant.
@@ -76,6 +77,20 @@ const EnvSchema = z
     GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: z.string().optional(),
     /** Accept `sandbox_…` purchase tokens without payment (development/testing only; refused in production). */
     PAYMENTS_SANDBOX_ENABLED: bool.default(false),
+    /** Stripe API key (sk_… or a restricted rk_…). Enables the stripe payment provider. */
+    STRIPE_SECRET_KEY: optional(z.string().regex(/^(sk|rk)_(test|live)_\w+$/, 'STRIPE_SECRET_KEY must start with sk_ or rk_')),
+    /** Signing secret of the webhook endpoint POST /webhooks/stripe. */
+    STRIPE_WEBHOOK_SECRET: optional(z.string().startsWith('whsec_', 'STRIPE_WEBHOOK_SECRET must start with whsec_')),
+    /** Address of this service as phones reach it, e.g. https://auth.example.com. Hosted payment pages return to it. */
+    PUBLIC_BASE_URL: optional(z.url({ protocol: /^https?$/ }).transform((v) => v.replace(/\/+$/, ''))),
+    /** Opened when the user returns from a hosted payment page. */
+    PAYMENT_RETURN_APP_URL: z.string().regex(/^[a-z][a-z0-9+.-]*:\/\/[\w./-]+$/).default('callblocker://payment'),
+    /** Provider order until an admin stores a payment routing for the tenant (see docs/PAYMENTS.md). */
+    PAYMENT_DEFAULT_PROVIDERS: z
+      .string()
+      .default(PAYMENT_PROVIDERS.join(','))
+      .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean))
+      .pipe(z.array(z.enum(PAYMENT_PROVIDERS))),
     PLAN_SIX_MONTHS_PRODUCT_ID: z.string().min(1).default('callblocker_6_months'),
     PLAN_ONE_YEAR_PRODUCT_ID: z.string().min(1).default('callblocker_1_year'),
     PLAN_LIFETIME_PRODUCT_ID: z.string().min(1).default('callblocker_lifetime'),
@@ -100,9 +115,6 @@ const EnvSchema = z
     if (env.DB_DRIVER === 'postgres' && !env.DATABASE_URL) {
       ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'DATABASE_URL is required when DB_DRIVER=postgres' });
     }
-    if (!env.TENANTS_FILE && !env.TENANTS_JSON) {
-      ctx.addIssue({ code: 'custom', path: ['TENANTS_FILE'], message: 'Set TENANTS_FILE or TENANTS_JSON' });
-    }
     if (env.MAIL_TRANSPORT === 'gmail') {
       for (const key of ['GMAIL_USER', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN'] as const) {
         if (!env[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when MAIL_TRANSPORT=gmail` });
@@ -115,12 +127,22 @@ const EnvSchema = z
       //   message: 'Set GOOGLE_PLAY_SERVICE_ACCOUNT_FILE or GOOGLE_PLAY_SERVICE_ACCOUNT_JSON when GOOGLE_PLAY_PACKAGE_NAME is set',
       // });
     }
+    if (env.STRIPE_SECRET_KEY && !env.PUBLIC_BASE_URL) {
+      ctx.addIssue({ code: 'custom', path: ['PUBLIC_BASE_URL'], message: 'PUBLIC_BASE_URL is required when STRIPE_SECRET_KEY is set' });
+    }
     if (env.ADMIN_API_KEY_HASHES.some((h) => !/^[a-f0-9]{64}$/.test(h))) {
       ctx.addIssue({ code: 'custom', path: ['ADMIN_API_KEY_HASHES'], message: 'ADMIN_API_KEY_HASHES must be SHA-256 hex digests' });
     }
     if (env.NODE_ENV === 'production') {
       if (env.PAYMENTS_SANDBOX_ENABLED) {
         ctx.addIssue({ code: 'custom', path: ['PAYMENTS_SANDBOX_ENABLED'], message: 'Sandbox payments are not allowed in production' });
+      }
+      if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) {
+        // Without webhooks, cancellations, refunds and failed renewals would go unnoticed.
+        ctx.addIssue({ code: 'custom', path: ['STRIPE_WEBHOOK_SECRET'], message: 'STRIPE_WEBHOOK_SECRET is required in production' });
+      }
+      if (env.STRIPE_SECRET_KEY && env.PUBLIC_BASE_URL && !env.PUBLIC_BASE_URL.startsWith('https://')) {
+        ctx.addIssue({ code: 'custom', path: ['PUBLIC_BASE_URL'], message: 'PUBLIC_BASE_URL must use https in production' });
       }
       if (env.MAIL_TRANSPORT !== 'gmail') {
         ctx.addIssue({ code: 'custom', path: ['MAIL_TRANSPORT'], message: 'Production must use MAIL_TRANSPORT=gmail' });

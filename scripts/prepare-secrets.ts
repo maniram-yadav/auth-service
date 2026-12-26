@@ -1,8 +1,7 @@
 /**
  * Builds and validates the production secret bundle used by the AWS and GCP deployment guides.
  *
- *   npm run secrets:prepare -- --tenants tenants.prod.json \
- *       [--play-service-account secrets/play-service-account.json] [--out secrets/auth-service-prod.json]
+ *   npm run secrets:prepare -- [--play-service-account secrets/play-service-account.json] [--out secrets/auth-service-prod.json]
  *
  * Reads from the environment (only the ones you set are included):
  *   DATABASE_URL or MONGODB_URI, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN, ADMIN_API_KEY_HASHES,
@@ -17,11 +16,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { loadTenantConfigs } from '../src/tenancy/tenant.js';
-
 const { values } = parseArgs({
   options: {
-    tenants: { type: 'string' },
     'play-service-account': { type: 'string' },
     out: { type: 'string', default: 'secrets/auth-service-prod.json' },
   },
@@ -32,16 +28,10 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-if (!values.tenants) fail('--tenants <file> is required');
 const out = values.out!;
 const previous: Record<string, string> = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const env = process.env;
 const secret = () => randomBytes(48).toString('base64');
-
-// Tenants: validated with the service's own loader, stored minified.
-const tenantsRaw = readFileSync(values.tenants, 'utf8');
-const tenants = loadTenantConfigs({ TENANTS_JSON: tenantsRaw });
-if (tenantsRaw.includes('replace-with-output-of-npm-run-tenant-key')) fail('tenants file still contains example placeholders');
 
 const jwtSecret = env.JWT_ACCESS_SECRET ?? previous.JWT_ACCESS_SECRET ?? secret();
 const resetSecret = env.RESET_CODE_SECRET ?? previous.RESET_CODE_SECRET ?? secret();
@@ -51,7 +41,6 @@ if (jwtSecret.length < 32 || resetSecret.length < 32) fail('secrets must be at l
 const bundle: Record<string, string> = {
   JWT_ACCESS_SECRET: jwtSecret,
   RESET_CODE_SECRET: resetSecret,
-  TENANTS_JSON: JSON.stringify(JSON.parse(tenantsRaw)),
 };
 
 const db = env.DATABASE_URL ?? previous.DATABASE_URL;
@@ -87,7 +76,6 @@ mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(bundle, null, 2), { mode: 0o600 });
 
 console.log(`✓ wrote ${out} (keep it out of git; it contains secrets)`);
-console.log(`  tenants: ${tenants.map((t) => t.id).join(', ')}`);
 console.log(`  keys:    ${Object.keys(bundle).join(', ')}`);
 const missing = ['GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN'].filter((k) => !bundle[k]);
 if (missing.length) console.log(`  ! missing ${missing.join(', ')}: required for MAIL_TRANSPORT=gmail in production`);

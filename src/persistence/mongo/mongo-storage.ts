@@ -1,7 +1,7 @@
 import mongoose, { type Connection, type Model } from 'mongoose';
 import type { Logger } from 'pino';
 
-import { physicalNames, TenantCache, type IsolationStrategy } from '../naming.js';
+import { physicalNames, TENANTS_NAME, TenantCache, type IsolationStrategy } from '../naming.js';
 import {
   DuplicateKeyError,
   type NewRefreshToken,
@@ -24,6 +24,7 @@ import {
   settingSchema,
   subscriptionSchema,
 } from './account-data.js';
+import { MongoTenantConfigRepository } from './tenant-configs.js';
 import {
   passwordResetSchema,
   refreshTokenSchema,
@@ -218,11 +219,13 @@ export interface MongoStorageOptions {
 /** MongoDB backend: collection per tenant or database per tenant. */
 export class MongoStorageProvider implements StorageProvider {
   readonly driver = 'mongodb' as const;
+  readonly tenantConfigs: MongoTenantConfigRepository;
   private readonly connection: Connection;
   private readonly cache = new TenantCache<TenantStore>((id) => this.build(id));
 
   constructor(private readonly options: MongoStorageOptions) {
     this.connection = options.connection ?? mongoose.connection;
+    this.tenantConfigs = new MongoTenantConfigRepository(this.connection, TENANTS_NAME);
   }
 
   async connect() {

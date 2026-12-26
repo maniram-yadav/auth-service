@@ -39,7 +39,7 @@ export function accountDdl(t: AccountTables): string[] {
     `CREATE TABLE IF NOT EXISTS ${t.subscriptions} (
       user_id uuid PRIMARY KEY REFERENCES ${t.users}(id) ON DELETE CASCADE,
       plan_id varchar(20) NOT NULL CHECK (plan_id IN ('six_months', 'one_year', 'lifetime')),
-      provider varchar(20) NOT NULL CHECK (provider IN ('google_play', 'sandbox')),
+      provider varchar(20) NOT NULL,
       product_id varchar(200) NOT NULL,
       purchase_token varchar(4096) NOT NULL,
       expires_at timestamptz,
@@ -47,6 +47,8 @@ export function accountDdl(t: AccountTables): string[] {
       created_at timestamptz NOT NULL,
       updated_at timestamptz NOT NULL
     )`,
+    // Tables created before Stripe was added only accept 'google_play' and 'sandbox'.
+    `ALTER TABLE ${t.subscriptions} DROP CONSTRAINT IF EXISTS ${ident(`${t.raw.subscriptions}_provider_check`)}`,
     `CREATE TABLE IF NOT EXISTS ${t.purchases} (
       id uuid PRIMARY KEY,
       user_id uuid NOT NULL REFERENCES ${t.users}(id) ON DELETE CASCADE,
