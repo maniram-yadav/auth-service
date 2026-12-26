@@ -18,6 +18,9 @@ Full design, security analysis and runbooks: [docs/MULTI_TENANCY.md](docs/MULTI_
 with a per-tenant sync interval (stored in the database, set by an admin API); rule backup/sync for the app.
 Details: [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md).
 
+**API reference:** every endpoint with its fields, responses, errors and a curl request:
+[docs/API.md](docs/API.md).
+
 **Deployment guides:** [local](docs/deployment/LOCAL.md) · [AWS](docs/deployment/AWS.md) ·
 [Google Cloud](docs/deployment/GCP.md) ([overview](docs/deployment/README.md)).
 
